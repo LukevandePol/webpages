@@ -181,7 +181,7 @@
 				background: #3c98e3;
 				color: #ffffff;
 				font-weight: 500;
-				padding: 0px 1px 2px 1px;
+				/* padding: 0px 1px 2px 1px; */
 			}
 
 			.toolbar {
@@ -388,6 +388,7 @@
 	</head>
 
 	<!--  BODY  ------------------------------------------------------->
+
 	<body>
 		<header>
 			<h1>Variabelencontrole voor modelrapporten</h1>
@@ -499,6 +500,12 @@
 				underscoreRx = /[\p{L}\p{N}]+(?:_[\p{L}\p{N}]+)+/gu,
 				wholeRx = new RegExp(`^${identifier}$`, "u");
 
+			function isVariableLine(value) {
+				const name = value.trim();
+
+				return wholeRx.test(name) && name === name.toLocaleLowerCase("nl");
+			}
+
 			const STORAGE_MODEL = "variabelenModelrapportTool.model.v1",
 				STORAGE_TABLE = "variabelenModelrapportTool.table.v1";
 
@@ -527,7 +534,26 @@
 				);
 
 			const human = (v) =>
-				v.replaceAll("_", " ").replace(/^./, (c) => c.toUpperCase());
+				v
+					.replace(/^ja_nee_/i, "")
+					.replaceAll("_", " ")
+					.replace(/^./, (c) => c.toUpperCase());
+
+			function visibleName(variable, suppliedName) {
+				const generatedName = human(variable);
+
+				if (!suppliedName) {
+					return generatedName;
+				}
+
+				if (/^ja_nee_/i.test(variable)) {
+					return suppliedName
+						.replace(/^ja[\s_-]+nee[\s_-]+/i, "")
+						.replace(/^./, (c) => c.toUpperCase());
+				}
+
+				return suppliedName;
+			}
 
 			const noQuestion = (v) => `VRAAG ONTBREEKT: ${v}`;
 
@@ -546,6 +572,23 @@
 				};
 			}
 
+			// function finish(b) {
+			//   const m = b.lines
+			//     .slice(1)
+			//     .map((x) => x.trim())
+			//     .filter(Boolean),
+			//     i = m.findIndex(parseOption),
+			//     d = i < 0 ? m : m.slice(0, i),
+			//     options = (i < 0 ? [] : m.slice(i)).map(parseOption).filter(Boolean);
+			//   return {
+			//     ...b,
+			//     visible: d[0] || human(b.variable),
+			//     question: d[1] || noQuestion(b.variable),
+			//     questionMissing: d.length < 2,
+			//     options,
+			//   };
+			// }
+
 			function finish(b) {
 				const m = b.lines
 						.slice(1)
@@ -553,38 +596,126 @@
 						.filter(Boolean),
 					i = m.findIndex(parseOption),
 					d = i < 0 ? m : m.slice(0, i),
-					options = (i < 0 ? [] : m.slice(i)).map(parseOption).filter(Boolean);
+					options = (i < 0 ? [] : m.slice(i)).map(parseOption).filter(Boolean),
+					visible = visibleName(b.variable, d[0]),
+					isYesNoVariable = /^ja_nee_/i.test(b.variable);
+
 				return {
 					...b,
-					visible: d[0] || human(b.variable),
-					question: d[1] || noQuestion(b.variable),
-					questionMissing: d.length < 2,
+					visible,
+					question: isYesNoVariable ? visible : d[1] || noQuestion(b.variable),
+					questionMissing: isYesNoVariable ? false : d.length < 2,
 					options,
 				};
 			}
 
 			function parseBlocks(text) {
 				const lines = text
-						.replace(/\r\n/g, "\n")
+						.replace(/\r\n?/g, "\n")
 						.replace(/<br\s*\/?\s*>/gi, "\n")
 						.split("\n"),
 					preamble = [],
 					blocks = [];
 
-				let b = null;
+				let block = null;
+				let descriptionLines = 0;
+				let optionsStarted = false;
 
-				for (const line of lines) {
-					const t = line.trim();
-					if (wholeRx.test(t)) {
-						if (b) blocks.push(finish(b));
-						b = { variable: t, lines: [t] };
-					} else if (b) b.lines.push(line);
-					else preamble.push(line);
+				function closeBlock() {
+					if (!block) return;
+
+					blocks.push(finish(block));
+
+					block = null;
+					descriptionLines = 0;
+					optionsStarted = false;
 				}
 
-				if (b) blocks.push(finish(b));
+				for (const line of lines) {
+					const trimmed = line.trim();
 
-				return { preamble, blocks };
+					/*
+					 * Lege regels worden niet gebruikt als een van de drie verplichte
+					 * regels, maar mogen wel binnen een blok voorkomen.
+					 */
+					if (!trimmed) {
+						if (block) {
+							block.lines.push(line);
+						} else {
+							preamble.push(line);
+						}
+
+						continue;
+					}
+
+					/*
+					 * Er is nog geen blok actief.
+					 * Alleen dan kan direct een nieuwe variabele beginnen.
+					 */
+					if (!block) {
+						if (isVariableLine(trimmed)) {
+							block = {
+								variable: trimmed,
+								lines: [trimmed],
+							};
+						} else {
+							preamble.push(line);
+						}
+
+						continue;
+					}
+
+					/*
+					 * De eerste twee niet-lege regels na de variabelenaam zijn altijd:
+					 *
+					 * 1. zichtbare naam;
+					 * 2. vraag.
+					 *
+					 * Deze regels mogen dus nooit als nieuwe variabele worden gezien,
+					 * ook niet wanneer ze volledig uit kleine letters bestaan.
+					 */
+					if (descriptionLines < 2) {
+						block.lines.push(line);
+						descriptionLines++;
+						continue;
+					}
+
+					/*
+					 * Na de drie basisregels kunnen keuzelijstitems volgen.
+					 */
+					if (parseOption(trimmed)) {
+						block.lines.push(line);
+						optionsStarted = true;
+						continue;
+					}
+
+					/*
+					 * Pas nadat variabele, zichtbare naam en vraag aanwezig zijn,
+					 * mag een volgende identifier een nieuw variabelenblok starten.
+					 */
+					if (isVariableLine(trimmed)) {
+						closeBlock();
+
+						block = {
+							variable: trimmed,
+							lines: [trimmed],
+						};
+
+						continue;
+					}
+
+					/*
+					 * Overige tekst hoort bij het huidige blok.
+					 */
+					block.lines.push(line);
+				}
+
+				closeBlock();
+
+				return {
+					preamble,
+					blocks,
+				};
 			}
 
 			function variableFromConstruct(inner) {
@@ -653,12 +784,68 @@
 				return result;
 			}
 
+			function completeBinaryOptions(options) {
+				const normalized = options.map((option) => ({
+					value: String(option.value).trim(),
+					label: String(option.label).trim(),
+				}));
+
+				if (normalized.length !== 1) {
+					return normalized;
+				}
+
+				const first = normalized[0];
+				const value = first.value.toLocaleLowerCase("nl");
+				const label = first.label.toLocaleLowerCase("nl");
+
+				// Ja is altijd optie 1, Nee is altijd optie 2.
+				if (value === "ja" && label === "ja") {
+					return [
+						{
+							value: "Ja",
+							label: "Ja",
+						},
+						{
+							value: "Nee",
+							label: "Nee",
+						},
+					];
+				}
+
+				// 1 is altijd optie 1, 0 is altijd optie 2.
+				if (value === "1" && label === "1") {
+					return [
+						{
+							value: "1",
+							label: "Ja",
+						},
+						{
+							value: "0",
+							label: "Nee",
+						},
+					];
+				}
+
+				return normalized;
+			}
+
 			function effectiveOptions(block) {
-				if (block.options.length)
-					return { options: block.options, inferred: false };
+				if (block.options.length) {
+					return {
+						options: completeBinaryOptions(block.options),
+						inferred: false,
+					};
+				}
+
 				const found = inferredChoices.get(block.variable) || [];
+
+				const options = found.map((value) => ({
+					value,
+					label: value,
+				}));
+
 				return {
-					options: found.map((x) => ({ value: x, label: x })),
+					options: completeBinaryOptions(options),
 					inferred: found.length > 0,
 				};
 			}
@@ -698,7 +885,7 @@
 				variableSpans = found.spans;
 
 				inferredChoices = findChoices(modelText.value);
-				modelVars = unique(modelText.value.match(varRx) || []);
+				// modelVars = unique(modelText.value.match(varRx) || []);
 
 				const parsed = parseBlocks(tableText.value);
 				tableVars = unique(parsed.blocks.map((b) => b.variable));
@@ -743,21 +930,42 @@
 
 				$("status").className = "status " + (missing.length ? "warn" : "ok");
 				$("status").textContent = !modelVars.length
-					? "Geen variabelen met underscores gevonden."
+					? "Geen variabelen gevonden."
 					: `${missing.length ? missing.length + " variabele(n) ontbreken. " : "Alle variabelen zijn aanwezig. "}${choiceCount} keuzelijst(en) herkend.`;
 
 				save();
 			}
 
+			// function addMissing() {
+			//   const sep = tableText.value.trim() ? "\n\n" : "";
+			//   tableText.value =
+			//     tableText.value.trimEnd() +
+			//     sep +
+			//     missing
+			//       .map((v) => `${v}\n${human(v)}\nVRAAG ONTBREEKT: ${v}`)
+			//       .join("\n\n") +
+			//     "\n";
+			//   compare();
+			// }
+
 			function addMissing() {
 				const sep = tableText.value.trim() ? "\n\n" : "";
+
 				tableText.value =
 					tableText.value.trimEnd() +
 					sep +
 					missing
-						.map((v) => `${v}\n${human(v)}\nVRAAG ONTBREEKT: ${v}`)
+						.map((v) => {
+							const visible = human(v);
+							const question = /^ja_nee_/i.test(v)
+								? visible
+								: noQuestion(v);
+
+							return `${v}\n${visible}\n${question}`;
+						})
 						.join("\n\n") +
 					"\n";
+
 				compare();
 			}
 
@@ -900,7 +1108,7 @@
 							b.question,
 							...opts.map(
 								(o, i) =>
-									`${i + 1}: ${o.value}${
+									`Optie ${i + 1}: ${o.value}${
 										o.label !== o.value ? " | " + o.label : ""
 									}`,
 							),
@@ -911,8 +1119,12 @@
 
 			function wordHtml(rows) {
 				const td = (c) =>
-					`<td style="border:1px solid #000;padding:6px;vertical-align:top">${esc(c).replace(/\n/g, "<br>")}</td>`;
-				return `<table style="border-collapse:collapse;width:100%"><thead><tr>${["naam_van_variabele", "Zichtbare naam", "Vraag (met keuzelijstitems)"].map(td).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map(td).join("")}</tr>`).join("")}</tbody></table>`;
+					`<td style="border:1px solid #333333;padding:5px;vertical-align:top">${esc(c).replace(/\n/g, "<br>")}</td>`;
+
+				const tdBold = (c) =>
+					`<td style="border:1px solid #333333;padding:5px;vertical-align:top;background-color:#FFC58D;"><b>${esc(c).replace(/\n/g, "<br>")}</b></td>`;
+
+				return `<table style="border-collapse:collapse;width:100%"><tbody><tr>${["naam_van_variabele", "Zichtbare naam", "Vraag\n(met keuzelijstitems)"].map(tdBold).join("")}</tr>${rows.map((r) => `<tr>${r.map(td).join("")}</tr>`).join("")}</tbody></table>`;
 			}
 
 			async function copyWord() {
