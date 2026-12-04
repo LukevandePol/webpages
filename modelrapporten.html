@@ -391,10 +391,10 @@
 
 	<body>
 		<header>
-			<h1>Variabelencontrole voor modelrapporten</h1>
+			<h1>Variabelencontrole voor modelrapporten - V01</h1>
 			<p>
-				Herkent variabelen en keuzelijsten uit tussen &lt;&lt; &gt;&gt; en uit
-				TEST-voorwaarden in het modelrapport.
+				Helpt bij het herkennen van variabelen en keuzelijsten uit tussen &lt;&lt; &gt;&gt; en uit
+				TEST-voorwaarden in het modelrapport. Hiermee kan makkelijker de gegevenstabel voor een modelrapport gemaakt worden.
 			</p>
 		</header>
 
@@ -404,7 +404,7 @@
 					<div>
 						<h2>Modelrapport</h2>
 						<p class="help">
-							Plak hier het modelrapport. Geel is aanwezig, rood ontbreekt
+							Plak hier het modelrapport. Geel is rechts aanwezig, rood ontbreekt
 							in gegevenstabel.
 						</p>
 					</div>
@@ -423,7 +423,7 @@
 
 					<div class="toolbar">
 						<button id="search" class="primary">Zoek en vergelijk</button>
-						<button id="clearModel">Wis modelrapport</button>
+						<button id="clearModel" class="warning">Wis modelrapport</button>
 					</div>
 				</div>
 			</section>
@@ -745,7 +745,7 @@
 						name: m[0],
 					});
 				}
-				const constructRx = /<<([\s\S]*?)>>/g;
+				const constructRx = /<([\s\S]*?)>/g;
 				for (const c of text.matchAll(constructRx)) {
 					const name = variableFromConstruct(c[1]);
 					if (!name) continue;
